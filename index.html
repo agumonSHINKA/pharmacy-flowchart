@@ -156,6 +156,36 @@ function rpath(pts){
   }
   var last=pts[pts.length-1]; return d+' L'+last[0]+','+last[1];
 }
+// ---------- edge label placement ----------
+// Two edges leaving the same port share their first segment (e.g. both go down from a
+// diamond's bottom, then branch left/right). Labels are drawn on the first segment by
+// default, so sibling labels would land on the same spot and cover each other.
+// When an edge's first segment overlaps another visible edge's segment, put its label on
+// the edge's own branch instead (prefer a later segment that no other edge shares).
+function segsOverlap(a1,a2,b1,b2){
+  var av=a1[0]===a2[0], bv=b1[0]===b2[0];
+  if(a1[0]===a2[0]&&a1[1]===a2[1]) return false;
+  if(b1[0]===b2[0]&&b1[1]===b2[1]) return false;
+  if(av!==bv) return false;
+  if(av){ if(a1[0]!==b1[0]) return false;
+    return Math.min(Math.max(a1[1],a2[1]),Math.max(b1[1],b2[1]))-Math.max(Math.min(a1[1],a2[1]),Math.min(b1[1],b2[1]))>1; }
+  if(a1[1]!==b1[1]) return false;
+  return Math.min(Math.max(a1[0],a2[0]),Math.max(b1[0],b2[0]))-Math.max(Math.min(a1[0],a2[0]),Math.min(b1[0],b2[0]))>1;
+}
+function segLen(p,q){return Math.abs(q[0]-p[0])+Math.abs(q[1]-p[1]);}
+function labelSegIndex(e,pts,others){
+  if(pts.length<3) return 0;
+  function shared(i){ for(var k=0;k<others.length;k++){ var o=others[k]; if(o.id===e.id) continue;
+      for(var j=0;j<o.pts.length-1;j++) if(segsOverlap(pts[i],pts[i+1],o.pts[j],o.pts[j+1])) return true; } return false; }
+  if(!shared(0)) return 0;
+  var best=-1, bestLen=0, bestAny=-1, bestAnyLen=0;
+  for(var i=1;i<pts.length-1;i++){ var L=segLen(pts[i],pts[i+1]); if(L<1) continue;
+    if(L>bestAnyLen){bestAnyLen=L; bestAny=i;}
+    if(!shared(i)&&L>bestLen){bestLen=L; best=i;} }
+  if(best>=0) return best;
+  if(bestAny>=0) return bestAny;
+  return 0;
+}
 function frameOf(s){
   // stored frame, grown to contain its nodes (in edit mode / after moves)
   var x0=s.x,y0=s.y,x1=s.x+s.w,y1=s.y+s.h;
@@ -201,6 +231,9 @@ function render(skipPanel){
   });
   // edges
   var eg=el('g',{id:'edges'},root), lg=el('g',{id:'elabels'},root);
+  var visRoutes=[];
+  data.edges.forEach(function(e){ var a=nodeById(e.from), b=nodeById(e.to); if(!a||!b) return;
+    if(isOpen(a.section)&&isOpen(b.section)) visRoutes.push({id:e.id,pts:route(e)}); });
   data.edges.forEach(function(e){
     var a=nodeById(e.from), b=nodeById(e.to); if(!a||!b) return;
     var vis=isOpen(a.section)&&isOpen(b.section);
@@ -210,7 +243,8 @@ function render(skipPanel){
     el('path',{'class':'vis',d:rpath(pts),fill:'none',stroke:col,'stroke-width':e.accent?1.4:1.2,'stroke-dasharray':e.dashed?'5,4':null,'marker-end':'url(#'+(isSel?'arrow-sel':e.accent?'arrow-accent':'arrow')+')'},g);
     el('path',{'class':'hit',d:rpath(pts)},g);
     if(e.label){
-      var p=pts[0],q=pts[1],t=(e.labelT==null?0.5:e.labelT);
+      var si=labelSegIndex(e,pts,visRoutes);
+      var p=pts[si],q=pts[si+1],t=(e.labelT==null?0.5:e.labelT);
       var w=Math.ceil((textW(e.label)+8)/4)*4, lx,ly,cx;
       var lgp=el('g',{'class':'fade'+(vis?'':' hidden'),'data-edge':e.id},lg);
       if(p[1]===q[1]){ cx=p[0]+(q[0]-p[0])*t; ly=p[1]-16; lx=cx-w/2; }
